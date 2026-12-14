@@ -20,6 +20,16 @@ function option(args: string[], name: string): string | undefined {
   return at === -1 ? undefined : args[at + 1];
 }
 
+/** The RPC client rejects with plain objects, not Errors, so show their contents. */
+function describe(error: unknown): string {
+  if (error instanceof Error) return error.stack ?? error.message;
+  try {
+    return JSON.stringify(error);
+  } catch {
+    return String(error);
+  }
+}
+
 async function main(): Promise<number> {
   const args = process.argv.slice(2);
   const [till, idArg] = args;
@@ -64,7 +74,7 @@ async function main(): Promise<number> {
 main().then(
   (code) => process.exit(code),
   (error: unknown) => {
-    console.error(`verify failed: ${error instanceof Error ? error.message : String(error)}`);
+    console.error(`verify failed: ${describe(error)}`);
     process.exit(2);
   },
 );

@@ -13,8 +13,8 @@ Built for Stellar Hacks: Full Orbit.
 | Part | Status |
 |---|---|
 | `contracts/till` vault + invoice registry | Deployed on testnet. 9 unit tests pass locally. |
-| `packages/core` W-address helpers, event decoder, reconciler | Implemented. 34 unit tests pass locally. Not yet run against live RPC data. |
-| `packages/core` verifier command | Implemented and type-checked. Not yet run against testnet. |
+| `packages/core` W-address helpers, event decoder, reconciler | Implemented. 41 unit tests pass locally. |
+| `packages/core` verifier command | Returned `PAID` for invoice 1 on testnet when started near the payment (`--from 6243400`). The full-history walk is not yet confirmed on testnet. |
 | Indexer service (stores events past the RPC retention window) | Not implemented. |
 | Web app (create invoice, pay page, dashboard) | Not implemented. |
 
@@ -63,7 +63,7 @@ npm install
 npm test
 ```
 
-Expected: `Tests  34 passed (34)`.
+Expected: `Tests  41 passed (41)`.
 
 Check an invoice yourself from chain data (needs network access to testnet):
 
