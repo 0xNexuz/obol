@@ -1,91 +1,159 @@
-<p align="center">
-  <a href="https://okada-rush.vercel.app"><img src="og.png" alt="Okada Rush: carry passengers through Lagos traffic" width="100%"></a>
-</p>
+# Obol (working name)
 
-<p align="center">
-  <a href="https://okada-rush.vercel.app"><img src="https://img.shields.io/badge/PLAY%20NOW-okada--rush.vercel.app-f7b500?style=for-the-badge&labelColor=121317" alt="Play now"></a>
-  <img src="https://img.shields.io/badge/runs%20in-any%20browser-fff4d6?style=for-the-badge&labelColor=121317" alt="Runs in any browser">
-  <img src="https://img.shields.io/badge/install-nothing-3ccf6e?style=for-the-badge&labelColor=121317" alt="Nothing to install">
-</p>
+Memo-less checkout for Stellar. Every invoice gets its own `W...` address
+(a muxed contract address, CAP-84, Protocol 30 "Bell") on one merchant vault.
+The payer sends an ordinary token transfer from any wallet; the invoice id
+travels in the asset's `transfer` event as `to_muxed_id`, so no memo is needed
+and none can be forgotten.
 
-<h3 align="center">Oga, Oshodi! Abeg quick!</h3>
+Built for Stellar Hacks: Full Orbit.
 
-<p align="center">
-  You're an okada rider in Lagos. Passengers are waving from the roadside, the danfo in front of you just switched lanes without warning, and a goat has decided today is the day it crosses the road.<br>
-  <b>Pick them up. Beat the traffic. Drop them at the right bus stop before they waka.</b>
-</p>
+## Status (14 Dec 2026)
 
-<p align="center">
-  <img src="gameplay.gif" alt="Okada Rush gameplay: dodging traffic, missing a stop, then dropping a passenger for ₦340" width="300">
-</p>
+| Part | Status |
+|---|---|
+| `contracts/till` vault + invoice registry | Version 2 (invoice numbers assigned on-chain) is deployed on testnet. 10 unit tests pass locally. |
+| `packages/core` W-address helpers, event decoder, reconciler, chain readers | 50 unit tests pass locally. |
+| `packages/core` verifier | Run against testnet on 14 Dec 2026: listed the version 2 till's invoices from chain storage, walked 120,000 ledgers of event history and returned `PAID` for invoice 1. |
+| `apps/web` API and payment history (`/api/till/[till]`) | 16 unit tests pass. Confirmed on the live site on 14 Dec 2026 against testnet: it returned invoice 1 of the vault below as `paid` with the right transaction hash, answered the first request from recent ledgers, and finished loading older history on the next request. |
+| `apps/web` pages | Build passes. Eight screens (landing, how it works, start, vault overview, new invoice, invoice detail, unmatched payments, pay page) rendered and checked at desktop and phone widths against the same local stand-in. |
+| `apps/web` wallet actions (create vault, create invoice, pay with Freighter) | Implemented and type-checked. **Never executed**: they need a browser with Freighter, so they are untested. |
+| Postgres (Neon) payment store | Attached to the live site and confirmed on 14 Dec 2026: the API reports `storage: database`, and history loaded by one request was still there on the next. Not yet observed across the network's one-week event window, which is the case it exists for. |
+| Deployment | Live at https://obol-nine.vercel.app, built by Vercel from `main` on every push. The first deployment's vault API timed out after 60 seconds because the first sync read a week of ledgers in one request; the sync now answers from recent ledgers and backfills, and that is confirmed working on the live site. |
 
----
+## Testnet evidence
 
-## How it plays
+Current contract (version 2, invoice numbers assigned on-chain):
 
-One thumb is all you need. Rides are short, so it's perfect for a bus queue, a lunch break, or "just one more go".
+| What | Value |
+|---|---|
+| Till contract | `CC3OIBTDIQRCS5EJHXVR2ALHGKWZ4EETB3YY3LHECROCL3T65RCYYBHZ` |
+| Wasm hash | `d9911fd8636d87aed274aa5c73b5b0a1b7b4a89c2b9a9378965a4658e849c480` |
+| Deploy | [`2b3f9b33…a861`](https://stellar.expert/explorer/testnet/tx/2b3f9b3318e34640f5622ed78cf03f6097a307f60facc89c63e6c4e28b32a861) |
+| Invoice 1 created (10 XLM) | [`a209a049…faab`](https://stellar.expert/explorer/testnet/tx/a209a049016e605e6f175fade12c80466c38d58dd0e71c79972558ca5a16faab) |
+| Invoice 1 paid at its W address | [`21f7c4f7…990e`](https://stellar.expert/explorer/testnet/tx/21f7c4f7a68c24d5e2a5778ccbe5113b41cac7b9d9726d6adea7dd98d68b990e) |
 
-| | Phone | Keyboard |
-| --- | --- | --- |
-| **Steer** | Drag anywhere | ← → or A / D |
-| **Gas** (hold to speed up) | Hold **GAS** | ↑ or W |
-| **Brake** | | ↓ or S |
-| **Horn** (clears your lane, scares goats) | Tap **HORN** | Space |
-| **Pause** | Pause button | P or Esc |
+The payment was sent with the Stellar CLI to
+`WC3OIBTDIQRCS5EJHXVR2ALHGKWZ4EETB3YY3LHECROCL3T65RCYYAAAAAAAAAAAAHGFA`.
+The native asset contract's `transfer` event for that transaction shows
+`to` = the till's `C...` address, `amount` = 100000000 and `to_muxed_id` = 1.
+`npm run verify -- CC3OIBTDIQRCS5EJHXVR2ALHGKWZ4EETB3YY3LHECROCL3T65RCYYBHZ`
+then reported invoice 1 as `PAID`.
 
-**The hustle, in four steps**
+Earlier contract (version 1, ids chosen by the caller; superseded): till
+`CCK6VIRC7X65SWKEMH3KWLAX6IB7XWD2DP3SOA4M42OKPXWFEM3KXO6G`, invoice 1 paid in
+[`9f99b342…9e1f`](https://stellar.expert/explorer/testnet/tx/9f99b3426a02ca86e20e277a6259608cc7178baffce51662a9c0bc0a5da19e1f).
 
-1. **Spot a passenger.** They wave from the curb with their bus stop above their head: Ojuelegba, CMS, Oshodi or Obalende.
-2. **Ride along the curb** to pick them up. Their timer starts ticking.
-3. **Find the stop with their colour** and ride through its zone. Faster drops mean bigger tips, so hold the gas when the road is clear. Drops in a row build a combo.
-4. **Don't crash.** Danfos, cars, kekes, BRT buses and goats all want your 3 helmets. Potholes won't take a helmet, but they will slow you down.
+## How the contract works
 
-**Things worth grabbing**
+- `create_invoice(asset, amount, expires_at, details_hash)` publishes the
+  terms and returns the invoice id. Owner only. Ids count up from 1 and are
+  never reused; id 0 is never issued.
+- `invoice_count()` and `invoice(id)` let anyone list every invoice.
+- The payer transfers the asset to the till's `W...` address for that id.
+- `refund`, `withdraw`, `void_invoice`, `propose_owner` are owner only.
+  `accept_owner` is signed by the proposed owner.
 
-| Pick-up | What it does |
-| --- | --- |
-| **Puff-puff** | Gives you back a helmet |
-| **Hot pepper** | Turbo. You're untouchable for a few seconds and smash straight through traffic |
-| **Magnet** | Pulls every naira coin nearby into your pocket |
+Limit to know about: a Stellar Asset Contract transfer does not call the
+receiving contract, so the till cannot see payments. "Paid" is derived off
+chain from the asset's transfer events and can be re-derived by anyone.
+`refund` is therefore a labelled withdrawal, not an enforced limit.
 
-## Why you'll come back tomorrow
+## How to run
 
-- **The Garage.** Every naira you earn is saved. Spend it on an extra helmet, a louder horn, Sweet Talk (bigger tips) and the Back Seat, which lets you carry two passengers at once. Then pick a new ride from six bikes, from Bajaj Red to *Oga at the Top*.
-- **Daily missions.** Three new jobs every midnight, plus a bonus for clearing all three.
-- **The Daily Route.** Every rider gets the same road each day. Keep your streak alive for bigger rewards, and share your result as a little Wordle-style grid: 🟩 for a drop, 🟥 for a crash.
+Needs Node 20 or later. From the repository root:
 
-## Made of Lagos
-
-The details are the point:
-
-- Danfos carry their real roof slogans: *No Condition Is Permanent*, *God Dey*, *No Food For Lazy Man*.
-- The roadside is lined with Mama Put spots, POS stands, vulcanizers, suya and pure water sellers.
-- The curbs are painted yellow and black, and green road signs welcome you as you ride from Yaba into Surulere, Ikeja, Lekki and Victoria Island.
-- Passengers talk back in pidgin: *"I dey late o!"* when you pick them up, *"Correct rider!"* when you deliver, and *"I don waka!"* if you're too slow.
-
-## What's next
-
-| Phase | What ships |
-| --- | --- |
-| **Now: playable demo** | One Lagos route, passengers and stops, the Garage, daily missions, the Daily Route |
-| **Next: daily rivals** | A Daily Route leaderboard, racing a ghost of the day's best ride, weekly events |
-| **Then: deeper Lagos** | Rain and night rides, a Third Mainland Bridge stage, traffic-jam events, more passenger types |
-| **Later: the Rush series** | The same loop in new cities with their own rides (Accra, Nairobi, Manila, Bangkok), plus phone app stores |
-
-## Under the hood
-
-- **One file.** The whole game is a single `index.html`: HTML, CSS and vanilla JavaScript on Canvas 2D, with no framework, no build step and no dependencies.
-- **No art files.** Every danfo, keke, goat, palm tree and umbrella stall is drawn in code.
-- **No audio files.** The Afrobeat-style music loop and every sound effect, from the horn to the "ka-ching", is synthesized live with the Web Audio API.
-- **Progress stays on your device**, saved in your browser.
-- `og.png` and `gameplay.gif` are only for link previews and this page.
-
-Want to run it yourself? Open `index.html` in any browser, or:
-
-```bash
-npx serve .
+```
+npm install
+npm run dev
 ```
 
-## Credits
+Then open http://localhost:3000. No environment variables are required: the
+app talks to Stellar testnet and keeps payment history in memory. To create
+a vault, create invoices or pay from the browser you need the Freighter
+extension (5.52 or later) set to Testnet with a funded testnet account.
+Viewing a vault and its pay pages needs no wallet.
 
-Made by [0xNexuz](https://github.com/0xNexuz) with AI, for the [Loadout AI Game Competition](https://app.loadout.xyz/jam).
+Optional settings are listed in `apps/web/.env.example`. Set `DATABASE_URL`
+to a Neon Postgres connection string to keep payment history for good; the
+tables are created on first use.
+
+Tests:
+
+```
+npm test          # 50 library tests + 16 web tests (needs no network)
+cargo test        # 10 contract tests (needs Rust)
+npm run typecheck
+```
+
+Check invoices yourself from chain data (needs network access to testnet):
+
+```
+npm run verify -- <TILL_CONTRACT_ID> <INVOICE_ID>
+npm run verify -- <TILL_CONTRACT_ID>
+npm run address -- <TILL_CONTRACT_ID> <INVOICE_ID>
+```
+
+`verify` with an id reads that invoice's terms from the till's storage and
+its payments from the asset's transfer events, prints a status, and exits 0
+only when the invoice is paid on time. Without an id it lists every invoice.
+`address` prints the `W...` address to pay.
+
+Event history is read in windows of 5,000 ledgers, four at a time, because
+public RPC servers refuse a single request over a long range. A window
+the server still refuses, or one holding more than a page of events, is
+split in half and read again. Those servers keep
+events for a limited time (about a week on testnet), so the command-line
+check stops finding older payments after that. The web app's database is
+what keeps them.
+
+## How the web app works
+
+Each screen does one job and leads to the next:
+
+| Route | What it is for | Leads to |
+|---|---|---|
+| `/` | What Obol is | `/start`, `/how`, the live vault |
+| `/how` | The four steps of a payment | `/start` |
+| `/start` | Connect a wallet, create or reopen a vault | `/till/<vault>` |
+| `/till/<vault>` | Counts and one card per invoice | new invoice, an invoice, unmatched payments |
+| `/till/<vault>/new` | Create one invoice | that invoice's page |
+| `/till/<vault>/invoice/<id>` | Pay link and payments received | the pay page |
+| `/till/<vault>/unmatched` | Money that named no invoice | back to the vault |
+| `/pay/<vault>/<id>` | What the customer sees: amount, QR, address, live status | the explorer |
+
+The illustrations in `apps/web/components/art.tsx` are original inline SVG.
+All motion is CSS and is switched off under `prefers-reduced-motion`.
+
+
+- `GET /api/till/<contract>` reads the owner and every invoice from the
+  till's storage, fetches only the ledgers it has not seen yet, stores new
+  payments, and returns each invoice's status. The first request for a till
+  reads only recent ledgers so it answers quickly; older history, back to
+  the edge of what the RPC server still holds, is added over the following
+  requests, and the dashboard says so while that is happening. If the
+  network has already dropped ledgers the server never read, the response
+  says so and the dashboard shows a warning.
+- The pay link carries the invoice description; the chain stores only its
+  SHA-256. The pay page recomputes the hash and refuses to show text that
+  does not match.
+- The server never holds a key. Creating a vault, creating an invoice and
+  paying are each one transaction built in the browser and signed in the
+  visitor's own wallet.
+
+Limits: every status check re-reads each invoice from the RPC server, which
+is fine for tens of invoices and would need batching beyond that. Only
+Stellar Asset Contract tokens are supported, because only their `transfer`
+accepts a W address.
+
+## Reconciliation rules
+
+- Only transfers whose recipient is the till count.
+- A transfer counts toward the invoice whose id it carries, and no other.
+- Each event counts once, however many times it is delivered.
+- A payment in the wrong asset never counts; it is listed separately.
+- A payment in a ledger that closed after the deadline is late.
+- `paid` and `overpaid` need the full amount on time. `paid_late` means the
+  amount was only covered by counting late payments.
+- Money sent to the plain `C...` address, or to an id nobody issued, is
+  listed as unmatched for the owner to resolve.
