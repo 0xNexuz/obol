@@ -8,8 +8,9 @@
 //!
 //! What this contract does:
 //! - holds the funds, and lets only the owner withdraw or refund them;
-//! - publishes each invoice's terms (asset, amount, expiry, hash of the
-//!   off-chain details) so anyone can check a payment against them.
+//! - numbers invoices 1, 2, 3... and publishes each one's terms (asset,
+//!   amount, expiry, hash of the off-chain details), so anyone can list
+//!   them and check a payment against them.
 //!
 //! What it does NOT do: it cannot see incoming payments. A SAC transfer does
 //! not call the receiving contract, so "invoice N is paid" is derived off
@@ -30,6 +31,8 @@ pub enum DataKey {
     Owner,
     PendingOwner,
     Invoice(u64),
+    /// Number of invoices created so far. Invoice ids are `1..=InvoiceCount`.
+    InvoiceCount,
 }
 
 /// Public terms of an invoice.
@@ -54,7 +57,6 @@ pub struct Invoice {
 #[derive(Copy, Clone, Debug, Eq, PartialEq, PartialOrd, Ord)]
 #[repr(u32)]
 pub enum Error {
-    InvoiceExists = 1,
     InvoiceNotFound = 2,
     InvalidAmount = 3,
     InvalidExpiry = 4,
@@ -113,15 +115,18 @@ impl Till {
         read_owner(&env)
     }
 
-    /// Publish an invoice's terms. Owner only. Ids are never reused.
+    /// Publish an invoice's terms and return its id. Owner only.
+    ///
+    /// Ids are assigned here, counting up from 1, so they are never reused
+    /// and anyone can list every invoice by reading `1..=invoice_count()`.
+    /// Id 0 is never issued.
     pub fn create_invoice(
         env: Env,
-        id: u64,
         asset: Address,
         amount: i128,
         expires_at: u64,
         details_hash: BytesN<32>,
-    ) -> Result<(), Error> {
+    ) -> Result<u64, Error> {
         require_owner(&env);
         if amount <= 0 {
             return Err(Error::InvalidAmount);
@@ -129,10 +134,9 @@ impl Till {
         if expires_at <= env.ledger().timestamp() {
             return Err(Error::InvalidExpiry);
         }
-        let key = DataKey::Invoice(id);
-        if env.storage().persistent().has(&key) {
-            return Err(Error::InvoiceExists);
-        }
+        let id = read_invoice_count(&env)
+            .checked_add(1)
+            .ok_or(Error::Overflow)?;
         let invoice = Invoice {
             asset: asset.clone(),
             amount,
@@ -142,6 +146,7 @@ impl Till {
             refunded: 0,
         };
         write_invoice(&env, id, &invoice);
+        write_invoice_count(&env, id);
         InvoiceCreated {
             id,
             asset,
@@ -150,7 +155,12 @@ impl Till {
             details_hash,
         }
         .publish(&env);
-        Ok(())
+        Ok(id)
+    }
+
+    /// How many invoices exist. Their ids are `1..=invoice_count()`.
+    pub fn invoice_count(env: Env) -> u64 {
+        read_invoice_count(&env)
     }
 
     pub fn invoice(env: Env, id: u64) -> Result<Invoice, Error> {
@@ -237,6 +247,21 @@ fn read_owner(env: &Env) -> Address {
 
 fn require_owner(env: &Env) {
     read_owner(env).require_auth();
+}
+
+fn read_invoice_count(env: &Env) -> u64 {
+    env.storage()
+        .persistent()
+        .get(&DataKey::InvoiceCount)
+        .unwrap_or(0)
+}
+
+fn write_invoice_count(env: &Env, count: u64) {
+    let key = DataKey::InvoiceCount;
+    env.storage().persistent().set(&key, &count);
+    env.storage()
+        .persistent()
+        .extend_ttl(&key, TTL_THRESHOLD, TTL_EXTEND_TO);
 }
 
 fn read_invoice(env: &Env, id: u64) -> Result<Invoice, Error> {

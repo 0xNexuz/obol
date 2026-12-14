@@ -1,7 +1,7 @@
 import { nativeToScVal, xdr } from "@stellar/stellar-sdk";
 import { describe, expect, it } from "vitest";
-import { decodeTransfer } from "../src/index.js";
-import { PAYER, TILL, XLM, sacTransferEvent } from "./helpers.js";
+import { decodeTransfer } from "../src/index";
+import { PAYER, TILL, XLM, sacTransferEvent } from "./helpers";
 
 describe("decodeTransfer", () => {
   it("decodes a payment to a W address (the shape seen on testnet)", () => {

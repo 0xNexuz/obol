@@ -1,5 +1,5 @@
 import { Address, nativeToScVal, xdr } from "@stellar/stellar-sdk";
-import type { RpcEvent, Transfer } from "../src/index.js";
+import type { RpcEvent, Transfer } from "../src/index";
 
 export const TILL = "CCK6VIRC7X65SWKEMH3KWLAX6IB7XWD2DP3SOA4M42OKPXWFEM3KXO6G";
 export const XLM = "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC";

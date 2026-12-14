@@ -1,4 +1,4 @@
-import type { Transfer } from "./events.js";
+import type { Transfer } from "./events";
 
 /** An invoice's public terms, as stored by the till contract. */
 export interface Invoice {
@@ -7,6 +7,8 @@ export interface Invoice {
   amount: bigint;
   /** Seconds since the Unix epoch. A payment in a later ledger is late. */
   expiresAt: number;
+  /** SHA-256 of the off-chain invoice details, as lowercase hex. */
+  detailsHash: string;
   voided: boolean;
   refunded: bigint;
 }

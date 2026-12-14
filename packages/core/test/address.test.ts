@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { invoiceAddress, parseInvoiceAddress } from "../src/index.js";
+import { invoiceAddress, parseInvoiceAddress } from "../src/index";
 
 // The till deployed on testnet on 14 Dec 2026 and the address invoice 1 was paid at.
 const TILL = "CCK6VIRC7X65SWKEMH3KWLAX6IB7XWD2DP3SOA4M42OKPXWFEM3KXO6G";

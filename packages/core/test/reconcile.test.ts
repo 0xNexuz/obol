@@ -1,12 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { reconcile, type Invoice } from "../src/index.js";
-import { TILL, USDC, XLM, transfer } from "./helpers.js";
+import { reconcile, type Invoice } from "../src/index";
+import { TILL, USDC, XLM, transfer } from "./helpers";
 
 const invoice = (over: Partial<Invoice> = {}): Invoice => ({
   id: 1n,
   asset: XLM,
   amount: 100n,
   expiresAt: 2_000,
+  detailsHash: "00".repeat(32),
   voided: false,
   refunded: 0n,
   ...over,

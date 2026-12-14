@@ -1,9 +1,9 @@
 import { Address, rpc, scValToNative, xdr } from "@stellar/stellar-sdk";
-import { decodeTransfer, type Transfer } from "./events.js";
-import type { Invoice } from "./reconcile.js";
+import { decodeTransfer, type Transfer } from "./events";
+import type { Invoice } from "./reconcile";
 
 /** The part of `rpc.Server` this module needs; lets tests pass a fake. */
-export type EventSource = Pick<rpc.Server, "getEvents" | "getLatestLedger">;
+export type EventSource = Pick<rpc.Server, "getEvents" | "getHealth">;
 export type EntrySource = Pick<rpc.Server, "getContractData">;
 
 const PAGE_SIZE = 200;
@@ -47,7 +47,7 @@ export async function fetchTransfers(
     },
   ];
 
-  const latestLedger = (await server.getLatestLedger()).sequence;
+  const latestLedger = (await server.getHealth()).latestLedger;
   const byEventId = new Map<string, Transfer>();
   const keep = (events: rpc.Api.EventResponse[]) => {
     for (const event of events) {
@@ -112,6 +112,8 @@ export function decodeInvoice(invoiceId: bigint, value: xdr.ScVal): Invoice {
     typeof f.asset !== "string" ||
     typeof f.amount !== "bigint" ||
     typeof f.expires_at !== "bigint" ||
+    !(f.details_hash instanceof Uint8Array) ||
+    f.details_hash.length !== 32 ||
     typeof f.voided !== "boolean" ||
     typeof f.refunded !== "bigint"
   ) {
@@ -122,6 +124,7 @@ export function decodeInvoice(invoiceId: bigint, value: xdr.ScVal): Invoice {
     asset: f.asset,
     amount: f.amount,
     expiresAt: Number(f.expires_at),
+    detailsHash: Array.from(f.details_hash, (byte) => byte.toString(16).padStart(2, "0")).join(""),
     voided: f.voided,
     refunded: f.refunded,
   };
@@ -140,4 +143,86 @@ export async function fetchInvoice(
   );
   if (entry.val.type !== "contractData") throw new Error("ledger entry is not contract data");
   return decodeInvoice(invoiceId, entry.val.contractData.val);
+}
+
+/**
+ * Reads the till's owner from its instance storage (`DataKey::Owner`).
+ * This is the account whose signature the contract requires for creating
+ * invoices, refunds and withdrawals.
+ */
+export async function fetchOwner(server: EntrySource, tillContractId: string): Promise<string> {
+  const entry = await server.getContractData(
+    tillContractId,
+    xdr.ScVal.scvLedgerKeyContractInstance(),
+    rpc.Durability.Persistent,
+  );
+  if (entry.val.type !== "contractData") throw new Error("ledger entry is not contract data");
+  return decodeOwner(entry.val.contractData.val);
+}
+
+/** Finds `DataKey::Owner` in a contract instance value. */
+export function decodeOwner(instance: xdr.ScVal): string {
+  if (instance.type !== "scvContractInstance") throw new Error("not a contract instance");
+  for (const { key, val } of instance.instance.storage ?? []) {
+    const name: unknown = scValToNative(key);
+    if (Array.isArray(name) && name.length === 1 && name[0] === "Owner") {
+      const owner: unknown = scValToNative(val);
+      if (typeof owner === "string") return owner;
+    }
+  }
+  throw new Error("this contract has no owner entry, so it is not an Obol till");
+}
+
+/** The ledger key of the till's invoice counter: `DataKey::InvoiceCount`. */
+export function invoiceCountKey(): xdr.ScVal {
+  return xdr.ScVal.scvVec([xdr.ScVal.scvSymbol("InvoiceCount")]);
+}
+
+/**
+ * How many invoices the till has issued. Their ids are `1..=count`.
+ * A till that has never issued one has no counter entry yet, which reads as 0.
+ */
+export async function fetchInvoiceCount(
+  server: EntrySource,
+  tillContractId: string,
+): Promise<bigint> {
+  let entry: Awaited<ReturnType<EntrySource["getContractData"]>>;
+  try {
+    entry = await server.getContractData(
+      tillContractId,
+      invoiceCountKey(),
+      rpc.Durability.Persistent,
+    );
+  } catch (error) {
+    if (isNotFound(error)) return 0n;
+    throw error;
+  }
+  if (entry.val.type !== "contractData") throw new Error("ledger entry is not contract data");
+  const count: unknown = scValToNative(entry.val.contractData.val);
+  if (typeof count !== "bigint" || count < 0n) throw new Error("invoice counter is not a u64");
+  return count;
+}
+
+const READ_BATCH = 8;
+
+/**
+ * Reads every invoice the till has issued, in id order, from chain storage
+ * alone. Reads run a few at a time to stay gentle on public RPC servers.
+ */
+export async function fetchInvoices(
+  server: EntrySource,
+  tillContractId: string,
+): Promise<Invoice[]> {
+  const count = await fetchInvoiceCount(server, tillContractId);
+  const invoices: Invoice[] = [];
+  for (let first = 1n; first <= count; first += BigInt(READ_BATCH)) {
+    const ids: bigint[] = [];
+    for (let id = first; id <= count && ids.length < READ_BATCH; id += 1n) ids.push(id);
+    invoices.push(...(await Promise.all(ids.map((id) => fetchInvoice(server, tillContractId, id)))));
+  }
+  return invoices;
+}
+
+function isNotFound(error: unknown): boolean {
+  return error !== null && typeof error === "object" && (error as { code?: unknown }).code === 404;
 }

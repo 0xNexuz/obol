@@ -1,0 +1,14 @@
+{
+  "name": "obol",
+  "private": true,
+  "workspaces": ["packages/*", "apps/*"],
+  "scripts": {
+    "dev": "npm run dev -w @obol/web",
+    "build": "npm run build -w @obol/web",
+    "start": "npm run start -w @obol/web",
+    "test": "npm test -w @obol/core && npm test -w @obol/web",
+    "typecheck": "npm run typecheck -w @obol/core && npm run typecheck -w @obol/web",
+    "verify": "npm run verify -w @obol/core --",
+    "address": "npm run address -w @obol/core --"
+  }
+}

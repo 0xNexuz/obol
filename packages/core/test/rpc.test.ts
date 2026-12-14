@@ -1,7 +1,15 @@
 import { Address, nativeToScVal, rpc, scValToNative, xdr } from "@stellar/stellar-sdk";
 import { describe, expect, it } from "vitest";
-import { decodeInvoice, fetchTransfers, invoiceKey } from "../src/index.js";
-import { TILL, XLM, sacTransferEvent } from "./helpers.js";
+import {
+  decodeInvoice,
+  decodeOwner,
+  fetchInvoiceCount,
+  fetchInvoices,
+  fetchTransfers,
+  invoiceCountKey,
+  invoiceKey,
+} from "../src/index";
+import { TILL, XLM, sacTransferEvent } from "./helpers";
 
 const sym = (s: string) => xdr.ScVal.scvSymbol(s);
 const entry = (key: string, val: xdr.ScVal) => new xdr.ScMapEntry({ key: sym(key), val });
@@ -32,6 +40,7 @@ describe("invoice storage", () => {
       asset: XLM,
       amount: 100_000_000n,
       expiresAt: 1_798_000_000,
+      detailsHash: "01".repeat(32),
       voided: false,
       refunded: 0n,
     });
@@ -40,6 +49,92 @@ describe("invoice storage", () => {
   it("refuses an entry with the wrong shape", () => {
     expect(() => decodeInvoice(1n, xdr.ScVal.scvU32(1))).toThrow();
     expect(() => decodeInvoice(1n, storedInvoice({ amount: sym("lots") }))).toThrow(/unexpected/);
+    expect(() =>
+      decodeInvoice(1n, storedInvoice({ details_hash: xdr.ScVal.scvBytes(Buffer.alloc(31, 1)) })),
+    ).toThrow(/unexpected/);
+  });
+});
+
+describe("decodeOwner", () => {
+  const OWNER = "GDRMAYOGL4NC4BPF4KMBWY4OUJDYJ26CVQB3RKPKIBJBAYOQSPCYNDJJ";
+  const instance = (storage: xdr.ScMapEntry[] | null) =>
+    xdr.ScVal.scvContractInstance(
+      new xdr.ScContractInstance({
+        executable: xdr.ContractExecutable.contractExecutableWasm(Buffer.alloc(32, 9)),
+        storage,
+      }),
+    );
+  const key = (name: string) => xdr.ScVal.scvVec([sym(name)]);
+
+  it("reads the owner from instance storage", () => {
+    const value = instance([
+      new xdr.ScMapEntry({ key: key("PendingOwner"), val: new Address(TILL).toScVal() }),
+      new xdr.ScMapEntry({ key: key("Owner"), val: new Address(OWNER).toScVal() }),
+    ]);
+    expect(decodeOwner(value)).toBe(OWNER);
+  });
+
+  it("refuses a contract that is not a till", () => {
+    expect(() => decodeOwner(instance(null))).toThrow(/not an Obol till/);
+    expect(() => decodeOwner(instance([]))).toThrow(/not an Obol till/);
+    expect(() => decodeOwner(xdr.ScVal.scvU32(1))).toThrow(/instance/);
+  });
+});
+
+/** A fake till storage: answers `getContractData` from a map of invoices. */
+function fakeStorage(invoiceCount: number | null, opts: { failOn?: bigint } = {}) {
+  const reads: string[] = [];
+  return {
+    reads,
+    async getContractData(_contract: unknown, key: xdr.ScVal): Promise<rpc.Api.LedgerEntryResult> {
+      const native = scValToNative(key) as [string, bigint?];
+      reads.push(native.join(":"));
+      const wrap = (val: xdr.ScVal) =>
+        ({ val: { type: "contractData", contractData: { val } } }) as unknown as rpc.Api.LedgerEntryResult;
+      if (native[0] === "InvoiceCount") {
+        if (invoiceCount === null) throw { code: 404, message: "Contract data not found" };
+        return wrap(nativeToScVal(BigInt(invoiceCount), { type: "u64" }));
+      }
+      const id = native[1]!;
+      if (id === opts.failOn) throw new Error("rpc unavailable");
+      if (invoiceCount === null || id < 1n || id > BigInt(invoiceCount)) {
+        throw { code: 404, message: "Contract data not found" };
+      }
+      return wrap(storedInvoice({ amount: nativeToScVal(id * 10n, { type: "i128" }) }));
+    },
+  };
+}
+
+describe("listing invoices from chain storage", () => {
+  it("builds the DataKey::InvoiceCount ledger key", () => {
+    expect(scValToNative(invoiceCountKey())).toEqual(["InvoiceCount"]);
+  });
+
+  it("reads a till with no invoices as empty", async () => {
+    expect(await fetchInvoiceCount(fakeStorage(null), TILL)).toBe(0n);
+    expect(await fetchInvoices(fakeStorage(null), TILL)).toEqual([]);
+    expect(await fetchInvoices(fakeStorage(0), TILL)).toEqual([]);
+  });
+
+  it("returns every invoice once, in id order, across batches", async () => {
+    const storage = fakeStorage(19);
+    const invoices = await fetchInvoices(storage, TILL);
+    expect(invoices.map((i) => i.id)).toEqual(Array.from({ length: 19 }, (_, i) => BigInt(i + 1)));
+    expect(invoices[18]!.amount).toBe(190n);
+    expect(storage.reads.filter((r) => r.startsWith("Invoice:"))).toHaveLength(19);
+  });
+
+  it("fails loudly rather than returning a partial list", async () => {
+    await expect(fetchInvoices(fakeStorage(5, { failOn: 4n }), TILL)).rejects.toThrow("rpc unavailable");
+  });
+
+  it("does not treat other errors as an empty till", async () => {
+    const broken = {
+      async getContractData(): Promise<rpc.Api.LedgerEntryResult> {
+        throw new Error("network down");
+      },
+    };
+    await expect(fetchInvoiceCount(broken, TILL)).rejects.toThrow("network down");
   });
 });
 
@@ -62,8 +157,8 @@ function fakeServer(
   const sorted = [...events].sort((a, b) => a.ledger - b.ledger);
   return {
     requests,
-    async getLatestLedger() {
-      return { sequence: LATEST } as rpc.Api.GetLatestLedgerResponse;
+    async getHealth() {
+      return { status: "healthy", latestLedger: LATEST, oldestLedger: 1 } as rpc.Api.GetHealthResponse;
     },
     async getEvents(request: rpc.Api.GetEventsRequest): Promise<rpc.Api.GetEventsResponse> {
       requests.push(request);

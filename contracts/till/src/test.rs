@@ -72,10 +72,14 @@ fn muxed_ids(env: &Env) -> std::vec::Vec<u64> {
 #[test]
 fn creates_and_reads_an_invoice() {
     let s = setup();
-    s.till
-        .create_invoice(&7, &s.asset, &250, &2_000, &hash(&s.env, 1));
+    assert_eq!(s.till.invoice_count(), 0);
+    let id = s
+        .till
+        .create_invoice(&s.asset, &250, &2_000, &hash(&s.env, 1));
+    assert_eq!(id, 1);
+    assert_eq!(s.till.invoice_count(), 1);
     assert_eq!(
-        s.till.invoice(&7),
+        s.till.invoice(&1),
         Invoice {
             asset: s.asset.clone(),
             amount: 250,
@@ -93,23 +97,22 @@ fn rejects_bad_invoices() {
     let s = setup();
     let h = hash(&s.env, 1);
     assert_eq!(
-        s.till.try_create_invoice(&1, &s.asset, &0, &2_000, &h),
+        s.till.try_create_invoice(&s.asset, &0, &2_000, &h),
         Err(Ok(Error::InvalidAmount))
     );
     assert_eq!(
-        s.till.try_create_invoice(&1, &s.asset, &-5, &2_000, &h),
+        s.till.try_create_invoice(&s.asset, &-5, &2_000, &h),
         Err(Ok(Error::InvalidAmount))
     );
     // Expiry equal to "now" is already expired.
     assert_eq!(
-        s.till.try_create_invoice(&1, &s.asset, &10, &1_000, &h),
+        s.till.try_create_invoice(&s.asset, &10, &1_000, &h),
         Err(Ok(Error::InvalidExpiry))
     );
-    s.till.create_invoice(&1, &s.asset, &10, &2_000, &h);
-    assert_eq!(
-        s.till.try_create_invoice(&1, &s.asset, &99, &3_000, &h),
-        Err(Ok(Error::InvoiceExists))
-    );
+    // Rejected attempts do not use up an id.
+    assert_eq!(s.till.invoice_count(), 0);
+    assert_eq!(s.till.create_invoice(&s.asset, &10, &2_000, &h), 1);
+    assert_eq!(s.till.try_invoice(&0), Err(Ok(Error::InvoiceNotFound)));
     assert_eq!(s.till.try_invoice(&2), Err(Ok(Error::InvoiceNotFound)));
 }
 
@@ -119,14 +122,14 @@ fn rejects_bad_invoices() {
 fn payment_to_w_address_carries_the_invoice_id() {
     let s = setup();
     s.till
-        .create_invoice(&42, &s.asset, &250, &2_000, &hash(&s.env, 1));
+        .create_invoice(&s.asset, &250, &2_000, &hash(&s.env, 1));
 
-    let pay_to = MuxedAddress::new(&s.till.address, 42);
+    let pay_to = MuxedAddress::new(&s.till.address, 1);
     assert!(pay_to.to_strkey().to_string().starts_with('W'));
 
     s.token.transfer(&s.payer, &pay_to, &250);
 
-    assert_eq!(muxed_ids(&s.env), std::vec![42]);
+    assert_eq!(muxed_ids(&s.env), std::vec![1]);
     assert_eq!(s.token.balance(&s.till.address), 250);
     assert_eq!(s.token.balance(&s.payer), 750);
 }
@@ -157,13 +160,13 @@ fn payment_to_plain_address_has_no_id() {
 fn owner_withdraws_and_refunds() {
     let s = setup();
     s.till
-        .create_invoice(&9, &s.asset, &300, &2_000, &hash(&s.env, 1));
+        .create_invoice(&s.asset, &300, &2_000, &hash(&s.env, 1));
     s.token
-        .transfer(&s.payer, MuxedAddress::new(&s.till.address, 9), &300);
+        .transfer(&s.payer, MuxedAddress::new(&s.till.address, 1), &300);
 
-    s.till.refund(&9, &s.payer, &50);
-    s.till.refund(&9, &s.payer, &25);
-    assert_eq!(s.till.invoice(&9).refunded, 75);
+    s.till.refund(&1, &s.payer, &50);
+    s.till.refund(&1, &s.payer, &25);
+    assert_eq!(s.till.invoice(&1).refunded, 75);
     assert_eq!(s.token.balance(&s.payer), 775);
 
     s.till.withdraw(&s.asset, &s.owner, &225);
@@ -172,15 +175,15 @@ fn owner_withdraws_and_refunds() {
 
     // Nothing left: both paths fail rather than going negative.
     assert!(s.till.try_withdraw(&s.asset, &s.owner, &1).is_err());
-    assert!(s.till.try_refund(&9, &s.payer, &1).is_err());
-    assert_eq!(s.till.invoice(&9).refunded, 75);
+    assert!(s.till.try_refund(&1, &s.payer, &1).is_err());
+    assert_eq!(s.till.invoice(&1).refunded, 75);
 
     assert_eq!(
         s.till.try_withdraw(&s.asset, &s.owner, &0),
         Err(Ok(Error::InvalidAmount))
     );
     assert_eq!(
-        s.till.try_refund(&9, &s.payer, &0),
+        s.till.try_refund(&1, &s.payer, &0),
         Err(Ok(Error::InvalidAmount))
     );
     assert_eq!(
@@ -193,16 +196,37 @@ fn owner_withdraws_and_refunds() {
 fn voids_once() {
     let s = setup();
     s.till
-        .create_invoice(&3, &s.asset, &10, &2_000, &hash(&s.env, 1));
-    s.till.void_invoice(&3);
-    assert!(s.till.invoice(&3).voided);
-    assert_eq!(s.till.try_void_invoice(&3), Err(Ok(Error::InvoiceVoided)));
-    // A voided id can never be reissued.
+        .create_invoice(&s.asset, &10, &2_000, &hash(&s.env, 1));
+    s.till.void_invoice(&1);
+    assert!(s.till.invoice(&1).voided);
+    assert_eq!(s.till.try_void_invoice(&1), Err(Ok(Error::InvoiceVoided)));
+    // A voided id is never reissued: the next invoice gets a new number.
     assert_eq!(
         s.till
-            .try_create_invoice(&3, &s.asset, &10, &2_000, &hash(&s.env, 1)),
-        Err(Ok(Error::InvoiceExists))
+            .create_invoice(&s.asset, &10, &2_000, &hash(&s.env, 1)),
+        2
     );
+    assert!(s.till.invoice(&1).voided);
+    assert!(!s.till.invoice(&2).voided);
+}
+
+/// Ids count up from 1 and each invoice keeps its own terms.
+#[test]
+fn numbers_invoices_in_order() {
+    let s = setup();
+    for expected in 1..=5u64 {
+        let id = s.till.create_invoice(
+            &s.asset,
+            &(expected as i128 * 10),
+            &2_000,
+            &hash(&s.env, expected as u8),
+        );
+        assert_eq!(id, expected);
+    }
+    assert_eq!(s.till.invoice_count(), 5);
+    assert_eq!(s.till.invoice(&3).amount, 30);
+    assert_eq!(s.till.invoice(&3).details_hash, hash(&s.env, 3));
+    assert_eq!(s.till.try_invoice(&6), Err(Ok(Error::InvoiceNotFound)));
 }
 
 /// With no signatures at all, every owner-only call must fail.
@@ -210,7 +234,7 @@ fn voids_once() {
 fn strangers_cannot_call_owner_functions() {
     let s = setup();
     s.till
-        .create_invoice(&1, &s.asset, &10, &2_000, &hash(&s.env, 1));
+        .create_invoice(&s.asset, &10, &2_000, &hash(&s.env, 1));
     s.token
         .transfer(&s.payer, MuxedAddress::new(&s.till.address, 1), &10);
 
@@ -218,7 +242,7 @@ fn strangers_cannot_call_owner_functions() {
     let stranger = Address::generate(&s.env);
     assert!(s
         .till
-        .try_create_invoice(&2, &s.asset, &10, &2_000, &hash(&s.env, 2))
+        .try_create_invoice(&s.asset, &10, &2_000, &hash(&s.env, 2))
         .is_err());
     assert!(s.till.try_void_invoice(&1).is_err());
     assert!(s.till.try_refund(&1, &stranger, &10).is_err());
@@ -227,6 +251,7 @@ fn strangers_cannot_call_owner_functions() {
     assert!(s.till.try_accept_owner().is_err());
 
     assert_eq!(s.token.balance(&s.till.address), 10);
+    assert_eq!(s.till.invoice_count(), 1);
     assert_eq!(s.till.owner(), s.owner);
     assert!(!s.till.invoice(&1).voided);
 }

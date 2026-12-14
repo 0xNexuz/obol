@@ -12,30 +12,44 @@ Built for Stellar Hacks: Full Orbit.
 
 | Part | Status |
 |---|---|
-| `contracts/till` vault + invoice registry | Deployed on testnet. 9 unit tests pass locally. |
-| `packages/core` W-address helpers, event decoder, reconciler | Implemented. 41 unit tests pass locally. |
-| `packages/core` verifier command | Returned `PAID` for invoice 1 on testnet when started near the payment (`--from 6243400`). The full-history walk is not yet confirmed on testnet. |
-| Indexer service (stores events past the RPC retention window) | Not implemented. |
-| Web app (create invoice, pay page, dashboard) | Not implemented. |
+| `contracts/till` vault + invoice registry | Version 2 (invoice numbers assigned on-chain) is deployed on testnet. 10 unit tests pass locally. |
+| `packages/core` W-address helpers, event decoder, reconciler, chain readers | 48 unit tests pass locally. |
+| `packages/core` verifier | Run against testnet on 14 Dec 2026: listed the version 2 till's invoices from chain storage, walked 120,000 ledgers of event history and returned `PAID` for invoice 1. |
+| `apps/web` API and payment history (`/api/till/[till]`) | 12 unit tests pass. Run end to end on 14 Dec 2026 against a local stand-in for the RPC server (not testnet): statuses, paging and the stored history all behaved as tested. Not yet run against testnet. |
+| `apps/web` pages (landing, vault dashboard, pay page with QR) | Build passes. Rendered and checked at desktop and phone widths against the same local stand-in. |
+| `apps/web` wallet actions (create vault, create invoice, pay with Freighter) | Implemented and type-checked. **Never executed**: they need a browser with Freighter, so they are untested. |
+| Postgres (Neon) payment store | Implemented. **Never executed** against a real database. Without `DATABASE_URL` the app keeps history in memory and says so on screen. |
+| Deployment | Not deployed. No live URL yet. |
 
 ## Testnet evidence
 
+Current contract (version 2, invoice numbers assigned on-chain):
+
 | What | Value |
 |---|---|
-| Till contract | `CCK6VIRC7X65SWKEMH3KWLAX6IB7XWD2DP3SOA4M42OKPXWFEM3KXO6G` |
-| Deploy | [`d016dc81…a0a3`](https://stellar.expert/explorer/testnet/tx/d016dc81fd58047cbd970a14b47e61e60dec38a192b95555844344e1b8aea0a3) |
-| Invoice 1 created (10 XLM) | [`3014acfc…26ac`](https://stellar.expert/explorer/testnet/tx/3014acfcbaad46e524eadef4c16e9778361770c311f0e1f881aeb3db8c3826ac) |
-| Invoice 1 paid at its W address | [`9f99b342…9e1f`](https://stellar.expert/explorer/testnet/tx/9f99b3426a02ca86e20e277a6259608cc7178baffce51662a9c0bc0a5da19e1f) |
+| Till contract | `CC3OIBTDIQRCS5EJHXVR2ALHGKWZ4EETB3YY3LHECROCL3T65RCYYBHZ` |
+| Wasm hash | `d9911fd8636d87aed274aa5c73b5b0a1b7b4a89c2b9a9378965a4658e849c480` |
+| Deploy | [`2b3f9b33…a861`](https://stellar.expert/explorer/testnet/tx/2b3f9b3318e34640f5622ed78cf03f6097a307f60facc89c63e6c4e28b32a861) |
+| Invoice 1 created (10 XLM) | [`a209a049…faab`](https://stellar.expert/explorer/testnet/tx/a209a049016e605e6f175fade12c80466c38d58dd0e71c79972558ca5a16faab) |
+| Invoice 1 paid at its W address | [`21f7c4f7…990e`](https://stellar.expert/explorer/testnet/tx/21f7c4f7a68c24d5e2a5778ccbe5113b41cac7b9d9726d6adea7dd98d68b990e) |
 
 The payment was sent with the Stellar CLI to
-`WCK6VIRC7X65SWKEMH3KWLAX6IB7XWD2DP3SOA4M42OKPXWFEM3KWAAAAAAAAAAAAFH3O`.
+`WC3OIBTDIQRCS5EJHXVR2ALHGKWZ4EETB3YY3LHECROCL3T65RCYYAAAAAAAAAAAAHGFA`.
 The native asset contract's `transfer` event for that transaction shows
 `to` = the till's `C...` address, `amount` = 100000000 and `to_muxed_id` = 1.
+`npm run verify -- CC3OIBTDIQRCS5EJHXVR2ALHGKWZ4EETB3YY3LHECROCL3T65RCYYBHZ`
+then reported invoice 1 as `PAID`.
+
+Earlier contract (version 1, ids chosen by the caller; superseded): till
+`CCK6VIRC7X65SWKEMH3KWLAX6IB7XWD2DP3SOA4M42OKPXWFEM3KXO6G`, invoice 1 paid in
+[`9f99b342…9e1f`](https://stellar.expert/explorer/testnet/tx/9f99b3426a02ca86e20e277a6259608cc7178baffce51662a9c0bc0a5da19e1f).
 
 ## How the contract works
 
-- `create_invoice(id, asset, amount, expires_at, details_hash)` publishes the
-  terms. Owner only. Ids are never reused.
+- `create_invoice(asset, amount, expires_at, details_hash)` publishes the
+  terms and returns the invoice id. Owner only. Ids count up from 1 and are
+  never reused; id 0 is never issued.
+- `invoice_count()` and `invoice(id)` let anyone list every invoice.
 - The payer transfers the asset to the till's `W...` address for that id.
 - `refund`, `withdraw`, `void_invoice`, `propose_owner` are owner only.
   `accept_owner` is signed by the proposed owner.
@@ -47,35 +61,68 @@ chain from the asset's transfer events and can be re-derived by anyone.
 
 ## How to run
 
-Contract tests (needs Rust):
+Needs Node 20 or later. From the repository root:
 
 ```
-cargo test
-```
-
-Expected: `test result: ok. 9 passed; 0 failed`.
-
-Library tests (needs Node 20 or later):
-
-```
-cd packages/core
 npm install
-npm test
+npm run dev
 ```
 
-Expected: `Tests  41 passed (41)`.
+Then open http://localhost:3000. No environment variables are required: the
+app talks to Stellar testnet and keeps payment history in memory. To create
+a vault, create invoices or pay from the browser you need the Freighter
+extension (5.52 or later) set to Testnet with a funded testnet account.
+Viewing a vault and its pay pages needs no wallet.
 
-Check an invoice yourself from chain data (needs network access to testnet):
+Optional settings are listed in `apps/web/.env.example`. Set `DATABASE_URL`
+to a Neon Postgres connection string to keep payment history for good; the
+tables are created on first use.
+
+Tests:
 
 ```
-cd packages/core
-npm run verify -- CCK6VIRC7X65SWKEMH3KWLAX6IB7XWD2DP3SOA4M42OKPXWFEM3KXO6G 1
+npm test          # 48 library tests + 12 web tests (needs no network)
+cargo test        # 10 contract tests (needs Rust)
+npm run typecheck
 ```
 
-This reads the invoice terms from the till's storage and the payments from
-the asset's transfer events, then prints a status. It exits 0 only when the
-invoice is paid on time. Public RPC servers keep events for a limited window
-(about a week on testnet), so the check stops finding old payments after that.
+Check invoices yourself from chain data (needs network access to testnet):
+
+```
+npm run verify -- <TILL_CONTRACT_ID> <INVOICE_ID>
+npm run verify -- <TILL_CONTRACT_ID>
+npm run address -- <TILL_CONTRACT_ID> <INVOICE_ID>
+```
+
+`verify` with an id reads that invoice's terms from the till's storage and
+its payments from the asset's transfer events, prints a status, and exits 0
+only when the invoice is paid on time. Without an id it lists every invoice.
+`address` prints the `W...` address to pay.
+
+Event history is walked in windows of 5,000 ledgers, because public RPC
+servers refuse a single request over a long range. Those servers keep
+events for a limited time (about a week on testnet), so the command-line
+check stops finding older payments after that. The web app's database is
+what keeps them.
+
+## How the web app works
+
+- `GET /api/till/<contract>` reads the owner and every invoice from the
+  till's storage, fetches only the ledgers it has not seen yet, stores new
+  payments, and returns each invoice's status. If the network has already
+  dropped ledgers the server never read, the response says so and the
+  dashboard shows a warning.
+- The pay link carries the invoice description; the chain stores only its
+  SHA-256. The pay page recomputes the hash and refuses to show text that
+  does not match.
+- The server never holds a key. Creating a vault, creating an invoice and
+  paying are each one transaction built in the browser and signed in the
+  visitor's own wallet.
+
+Limits: every status check re-reads each invoice from the RPC server, which
+is fine for tens of invoices and would need batching beyond that. Only
+Stellar Asset Contract tokens are supported, because only their `transfer`
+accepts a W address.
 
 ## Reconciliation rules
 

@@ -13,11 +13,11 @@ export function invoiceAddress(tillContractId: string, invoiceId: bigint): strin
   if (invoiceId < 0n || invoiceId > U64_MAX) {
     throw new Error(`invoice id out of u64 range: ${invoiceId}`);
   }
-  const id = Buffer.alloc(8);
-  id.writeBigUInt64BE(invoiceId);
-  return StrKey.encodeMuxedContract(
-    Buffer.concat([StrKey.decodeContract(tillContractId), id]),
-  );
+  // Typed arrays only: this also runs in browsers, where Buffer is a partial polyfill.
+  const raw = new Uint8Array(40);
+  raw.set(StrKey.decodeContract(tillContractId), 0);
+  new DataView(raw.buffer).setBigUint64(32, invoiceId);
+  return StrKey.encodeMuxedContract(raw);
 }
 
 /** Splits a `W...` address back into the till contract and the invoice id. */
@@ -28,9 +28,9 @@ export function parseInvoiceAddress(address: string): {
   if (!StrKey.isValidMuxedContract(address)) {
     throw new Error(`not a muxed contract address: ${address}`);
   }
-  const raw = Buffer.from(StrKey.decodeMuxedContract(address));
+  const raw = Uint8Array.from(StrKey.decodeMuxedContract(address));
   return {
     tillContractId: StrKey.encodeContract(raw.subarray(0, 32)),
-    invoiceId: raw.subarray(32).readBigUInt64BE(),
+    invoiceId: new DataView(raw.buffer).getBigUint64(32),
   };
 }
