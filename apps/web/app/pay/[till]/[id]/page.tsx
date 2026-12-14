@@ -5,6 +5,7 @@ import QRCode from "qrcode";
 import { Suspense, use, useEffect, useMemo, useState } from "react";
 import { invoiceAddress } from "@obol/core";
 import { StrKey } from "@stellar/stellar-sdk";
+import { Signal } from "@/components/art";
 import { CopyButton, Notice, StatusBadge, formatDate, shorten } from "@/components/bits";
 import { connectWallet, explain, payInvoice } from "@/lib/client/chain";
 import { useTill } from "@/lib/client/useTill";
@@ -86,7 +87,7 @@ function Pay({ till, id }: { till: string; id: string }) {
   return (
     <div className="pay">
       <div className="spread">
-        <p className="muted">Invoice {id}</p>
+        <p className="eyebrow">Invoice {id}</p>
         <StatusBadge status={invoice.status} />
       </div>
 
@@ -115,7 +116,7 @@ function Pay({ till, id }: { till: string; id: string }) {
       {settled ? (
         <div className="card stack" style={{ textAlign: "center" }}>
           <div className="paid-mark" aria-hidden="true">
-            <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5" /></svg>
+            <svg width="42" height="42" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5" /></svg>
           </div>
           <h2>{invoice.status === "paid_late" ? "Paid, after the due date" : "Paid"}</h2>
           <p className="muted">The vault received this payment and matched it to invoice {id}.</p>
@@ -155,9 +156,7 @@ function Pay({ till, id }: { till: string; id: string }) {
               Payment sent. <a href={txUrl(sentHash)} target="_blank" rel="noreferrer">View transaction</a>. This page updates when the vault sees it.
             </Notice>
           )}
-          <p className="muted row" style={{ fontSize: "0.875rem" }}>
-            <span className="pulse" aria-hidden="true" /> Watching for payment
-          </p>
+          <p className="watch"><Signal /> Watching for payment</p>
           <p className="muted" style={{ fontSize: "0.875rem" }}>
             The address starts with W. Wallets released before late 2026 may not accept it; Freighter 5.52 or
             later does.{asset?.code === "USDC" ? " Paying in USDC requires a USDC trustline on your account." : ""}

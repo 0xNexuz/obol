@@ -8,7 +8,7 @@ export const metadata: Metadata = {
     "Every invoice gets its own Stellar address. Customers pay from any wallet and never need a memo.",
 };
 
-export const viewport: Viewport = { width: "device-width", initialScale: 1, themeColor: "#0f172a" };
+export const viewport: Viewport = { width: "device-width", initialScale: 1, themeColor: "#f3efe6" };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
@@ -33,7 +33,11 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
             </svg>
             Obol
           </Link>
-          <span className="net">Stellar testnet</span>
+          <nav className="nav" aria-label="Main">
+            <Link href="/how">How it works</Link>
+            <Link href="/start">Start</Link>
+            <span className="net">Testnet</span>
+          </nav>
         </header>
         <main id="main">{children}</main>
         <footer className="foot">

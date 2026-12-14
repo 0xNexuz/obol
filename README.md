@@ -16,7 +16,7 @@ Built for Stellar Hacks: Full Orbit.
 | `packages/core` W-address helpers, event decoder, reconciler, chain readers | 50 unit tests pass locally. |
 | `packages/core` verifier | Run against testnet on 14 Dec 2026: listed the version 2 till's invoices from chain storage, walked 120,000 ledgers of event history and returned `PAID` for invoice 1. |
 | `apps/web` API and payment history (`/api/till/[till]`) | 16 unit tests pass. Run end to end on 14 Dec 2026 against a local stand-in for the RPC server (not testnet): statuses, paging and the stored history all behaved as tested. Not yet run against testnet. |
-| `apps/web` pages (landing, vault dashboard, pay page with QR) | Build passes. Rendered and checked at desktop and phone widths against the same local stand-in. |
+| `apps/web` pages | Build passes. Eight screens (landing, how it works, start, vault overview, new invoice, invoice detail, unmatched payments, pay page) rendered and checked at desktop and phone widths against the same local stand-in. |
 | `apps/web` wallet actions (create vault, create invoice, pay with Freighter) | Implemented and type-checked. **Never executed**: they need a browser with Freighter, so they are untested. |
 | Postgres (Neon) payment store | Implemented. **Never executed** against a real database. Without `DATABASE_URL` the app keeps history in memory and says so on screen. |
 | Deployment | Live at https://obol-nine.vercel.app, built by Vercel from `main` on every push. On the first deployment (14 Dec 2026) the vault API timed out after 60 seconds, because the first sync read a week of ledgers in one request. The sync was then changed to answer from recent ledgers and backfill; that change has not been confirmed on the live site yet. No database is attached, so the live site keeps payment history in memory. |
@@ -108,6 +108,23 @@ check stops finding older payments after that. The web app's database is
 what keeps them.
 
 ## How the web app works
+
+Each screen does one job and leads to the next:
+
+| Route | What it is for | Leads to |
+|---|---|---|
+| `/` | What Obol is | `/start`, `/how`, the live vault |
+| `/how` | The four steps of a payment | `/start` |
+| `/start` | Connect a wallet, create or reopen a vault | `/till/<vault>` |
+| `/till/<vault>` | Counts and one card per invoice | new invoice, an invoice, unmatched payments |
+| `/till/<vault>/new` | Create one invoice | that invoice's page |
+| `/till/<vault>/invoice/<id>` | Pay link and payments received | the pay page |
+| `/till/<vault>/unmatched` | Money that named no invoice | back to the vault |
+| `/pay/<vault>/<id>` | What the customer sees: amount, QR, address, live status | the explorer |
+
+The illustrations in `apps/web/components/art.tsx` are original inline SVG.
+All motion is CSS and is switched off under `prefers-reduced-motion`.
+
 
 - `GET /api/till/<contract>` reads the owner and every invoice from the
   till's storage, fetches only the ledgers it has not seen yet, stores new
