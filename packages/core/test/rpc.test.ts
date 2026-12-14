@@ -224,10 +224,12 @@ describe("fetchTransfers", () => {
   it("covers every ledger from the start to the newest, with no gaps", async () => {
     const server = fakeServer([]);
     await fetchTransfers(server, TILL, 7);
+    // Windows are read in parallel, so check coverage, not order.
+    const ranges = server.requests.map((r) => [r.startLedger!, r.endLedger!] as const).sort((a, b) => a[0] - b[0]);
     let expected = 7;
-    for (const r of server.requests) {
-      expect(r.startLedger).toBe(expected);
-      expected = r.endLedger!;
+    for (const [start, end] of ranges) {
+      expect(start).toBe(expected);
+      expected = end;
     }
     expect(expected).toBe(LATEST + 1);
   });
@@ -243,9 +245,23 @@ describe("fetchTransfers", () => {
     expect(transfers.map((t) => t.eventId)).toEqual(["a", "b", "c"]);
   });
 
-  it("gives up with the server's error if even the smallest window is refused", async () => {
-    const server = fakeServer([], { maxSpan: 10 });
-    await expect(fetchTransfers(server, TILL, 1)).rejects.toMatchObject({ code: -32001 });
+  it("keeps splitting down to small ranges before giving up", async () => {
+    const server = fakeServer([at(300, "a"), at(49_999, "c")], { maxSpan: 40 });
+    const { transfers } = await fetchTransfers(server, TILL, 48_000);
+    expect(transfers.map((t) => t.eventId)).toEqual(["c"]);
+  });
+
+  it("gives up with the server's error if even a single ledger is refused", async () => {
+    const server = fakeServer([], { maxSpan: 0 });
+    await expect(fetchTransfers(server, TILL, 49_990)).rejects.toMatchObject({ code: -32001 });
+  });
+
+  it("reads only up to endLedger when one is given", async () => {
+    const server = fakeServer([at(100, "in"), at(200, "edge"), at(201, "out")]);
+    const { transfers, latestLedger } = await fetchTransfers(server, TILL, 50, { endLedger: 200 });
+    expect(transfers.map((t) => t.eventId)).toEqual(["in", "edge"]);
+    expect(latestLedger).toBe(200);
+    expect(Math.max(...server.requests.map((r) => r.endLedger!))).toBe(201);
   });
 
   it("does not swallow other errors", async () => {

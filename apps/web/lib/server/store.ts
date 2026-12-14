@@ -10,6 +10,8 @@ export interface TillHistory {
   lastLedger: number;
   /** True once any stretch of ledgers was lost to RPC retention. */
   hasGap: boolean;
+  /** True once history reaches back as far as the RPC server could provide. */
+  backfilled: boolean;
 }
 
 /**
@@ -83,7 +85,8 @@ export class PostgresStore implements HistoryStore {
           till         text primary key,
           history_from integer not null,
           last_ledger  integer not null,
-          has_gap      boolean not null default false
+          has_gap      boolean not null default false,
+          backfilled   boolean not null default false
         )`;
     })();
     return this.ready;
@@ -92,10 +95,11 @@ export class PostgresStore implements HistoryStore {
   async load(till: string): Promise<TillHistory | null> {
     await this.migrate();
     const state = (await this.sql`
-      select history_from, last_ledger, has_gap from obol_sync where till = ${till}`) as {
+      select history_from, last_ledger, has_gap, backfilled from obol_sync where till = ${till}`) as {
       history_from: number;
       last_ledger: number;
       has_gap: boolean;
+      backfilled: boolean;
     }[];
     const row = state[0];
     if (!row) return null;
@@ -107,6 +111,7 @@ export class PostgresStore implements HistoryStore {
       historyFrom: row.history_from,
       lastLedger: row.last_ledger,
       hasGap: row.has_gap,
+      backfilled: row.backfilled,
       transfers: rows.map((r) => ({
         eventId: r.event_id,
         txHash: r.tx_hash,
@@ -135,12 +140,13 @@ export class PostgresStore implements HistoryStore {
         on conflict (event_id) do nothing`;
     }
     await this.sql`
-      insert into obol_sync (till, history_from, last_ledger, has_gap)
-      values (${till}, ${coverage.historyFrom}, ${coverage.lastLedger}, ${coverage.hasGap})
+      insert into obol_sync (till, history_from, last_ledger, has_gap, backfilled)
+      values (${till}, ${coverage.historyFrom}, ${coverage.lastLedger}, ${coverage.hasGap}, ${coverage.backfilled})
       on conflict (till) do update set
         history_from = least(obol_sync.history_from, excluded.history_from),
         last_ledger  = greatest(obol_sync.last_ledger, excluded.last_ledger),
-        has_gap      = obol_sync.has_gap or excluded.has_gap`;
+        has_gap      = obol_sync.has_gap or excluded.has_gap,
+        backfilled   = obol_sync.backfilled or excluded.backfilled`;
   }
 }
 

@@ -28,7 +28,7 @@ function payment(id: string, ledger: number, amount: bigint, muxedId: bigint) {
 
 /** A small fake chain: one till with `invoiceCount` invoices of 100 units each. */
 function fakeChain(opts: { invoiceCount: number; oldest: number; latest: number }) {
-  const state = { ...opts, events: [] as rpc.Api.EventResponse[], eventRequests: [] as number[] };
+  const state = { ...opts, events: [] as rpc.Api.EventResponse[], eventRequests: [] as number[], ranges: [] as [number, number][] };
   const wrap = (val: xdr.ScVal) =>
     ({ val: { type: "contractData", contractData: { val } } }) as unknown as rpc.Api.LedgerEntryResult;
   const server: ChainSource = {
@@ -39,6 +39,7 @@ function fakeChain(opts: { invoiceCount: number; oldest: number; latest: number 
       const start = request.startLedger!;
       const end = request.endLedger!;
       state.eventRequests.push(start);
+      state.ranges.push([start, end]);
       if (start < state.oldest) throw { code: -32600, message: "startLedger must be within the ledger range" };
       return {
         events: state.events.filter((e) => e.ledger >= start && e.ledger < end),
@@ -90,7 +91,13 @@ describe("syncTill", () => {
     expect(statuses(view)).toEqual(["paid", "unpaid"]);
     expect(view.invoices[0]).toMatchObject({ id: "1", amount: "100", receivedOnTime: "100", detailsHash: "01".repeat(32) });
     expect(view.invoices[0]!.payments[0]!.txHash).toBe("tx-a");
-    expect(view).toMatchObject({ historyFrom: 1_020, latestLedger: 9_000, storage: "memory", historyGap: false });
+    expect(view).toMatchObject({
+      historyFrom: 1_020,
+      latestLedger: 9_000,
+      storage: "memory",
+      historyGap: false,
+      backfilling: false,
+    });
   });
 
   it("later syncs fetch only new ledgers and keep what was already seen", async () => {
@@ -140,12 +147,75 @@ describe("syncTill", () => {
     expect((await syncTill(TILL, server, store, NOW)).historyGap).toBe(true);
   });
 
+  // Vercel cut the first deployment off at 60 seconds because the first
+  // sync tried to read a whole week of ledgers in one request.
+  describe("on a long history", () => {
+    const long = () => fakeChain({ invoiceCount: 2, oldest: 1_000, latest: 121_000 });
+
+    it("answers from recent ledgers first, then backfills across requests", async () => {
+      const { state, server } = long();
+      const store = new MemoryStore();
+      state.events.push(payment("old", 30_000, 100n, 1n), payment("new", 119_000, 100n, 2n));
+
+      // No time for backfill on the first request.
+      const first = await syncTill(TILL, server, store, NOW, { budgetMs: 0 });
+      expect(statuses(first)).toEqual(["unpaid", "paid"]);
+      expect(first).toMatchObject({ backfilling: true, historyFrom: 111_001, latestLedger: 121_000 });
+      expect(Math.min(...state.eventRequests)).toBe(111_001);
+
+      // One step per request with a clock that runs out after a single step.
+      let view = first;
+      for (let i = 0; i < 20 && view.backfilling; i++) {
+        let calls = 0;
+        const requestsBefore = state.ranges.length;
+        // Time "runs out" after the first backfill step.
+        view = await syncTill(TILL, server, store, NOW, { budgetMs: 10, clock: () => (calls++ < 2 ? 0 : 100) });
+        expect(state.ranges.length - requestsBefore).toBeLessThanOrEqual(5);
+      }
+      expect(view.backfilling).toBe(false);
+      expect(view.historyFrom).toBe(1_020);
+      expect(statuses(view)).toEqual(["paid", "paid"]);
+    });
+
+    it("finishes the whole backfill in one request when there is time", async () => {
+      const { state, server } = long();
+      state.events.push(payment("old", 30_000, 100n, 1n));
+      const view = await syncTill(TILL, server, new MemoryStore(), NOW, { budgetMs: 60_000 });
+      expect(view).toMatchObject({ backfilling: false, historyFrom: 1_020 });
+      expect(statuses(view)).toEqual(["paid", "unpaid"]);
+    });
+
+    it("reads every ledger from the retention edge to the tip exactly once overall", async () => {
+      const { state, server } = long();
+      const store = new MemoryStore();
+      let view = await syncTill(TILL, server, store, NOW, { budgetMs: 0 });
+      while (view.backfilling) view = await syncTill(TILL, server, store, NOW, { budgetMs: 60_000 });
+      const ranges = state.ranges.sort((a, b) => a[0] - b[0]);
+      let expected = 1_020;
+      for (const [start, end] of ranges) {
+        expect(start).toBe(expected);
+        expected = end;
+      }
+      expect(expected).toBe(121_001);
+    });
+
+    it("stops backfilling at the retention edge even if it moves forward meanwhile", async () => {
+      const { state, server } = long();
+      const store = new MemoryStore();
+      await syncTill(TILL, server, store, NOW, { budgetMs: 0 });
+      state.oldest = 115_000; // everything older than what we hold is now gone
+      const view = await syncTill(TILL, server, store, NOW, { budgetMs: 60_000 });
+      expect(view.backfilling).toBe(false);
+      expect(view.historyGap).toBe(false);
+    });
+  });
+
   it("counts a payment once even if a ledger is read twice", async () => {
     const { state, server } = fakeChain({ invoiceCount: 1, oldest: 1_000, latest: 9_000 });
     const store = new MemoryStore();
     state.events.push(payment("a", 9_000, 100n, 1n));
     await syncTill(TILL, server, store, NOW);
-    await store.save(TILL, [], { historyFrom: 1_020, lastLedger: 8_990, hasGap: false });
+    await store.save(TILL, [], { historyFrom: 1_020, lastLedger: 8_990, hasGap: false, backfilled: true });
     const view = await syncTill(TILL, server, store, NOW);
     expect(view.invoices[0]).toMatchObject({ status: "paid", receivedOnTime: "100", excess: "0" });
   });

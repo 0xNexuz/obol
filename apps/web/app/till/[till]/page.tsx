@@ -72,6 +72,12 @@ export default function TillPage({ params }: { params: Promise<{ till: string }>
             older than the network&apos;s event window (about a week on testnet) will stop appearing.
           </Notice>
         )}
+        {data?.backfilling && (
+          <Notice tone="info">
+            Recent payments are shown. Older history is still loading and will fill in over the next few
+            seconds.
+          </Notice>
+        )}
         {data?.historyGap && (
           <Notice tone="warn">
             Some ledgers were dropped by the network before this server read them. A payment made in that

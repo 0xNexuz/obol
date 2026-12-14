@@ -13,13 +13,13 @@ Built for Stellar Hacks: Full Orbit.
 | Part | Status |
 |---|---|
 | `contracts/till` vault + invoice registry | Version 2 (invoice numbers assigned on-chain) is deployed on testnet. 10 unit tests pass locally. |
-| `packages/core` W-address helpers, event decoder, reconciler, chain readers | 48 unit tests pass locally. |
+| `packages/core` W-address helpers, event decoder, reconciler, chain readers | 50 unit tests pass locally. |
 | `packages/core` verifier | Run against testnet on 14 Dec 2026: listed the version 2 till's invoices from chain storage, walked 120,000 ledgers of event history and returned `PAID` for invoice 1. |
-| `apps/web` API and payment history (`/api/till/[till]`) | 12 unit tests pass. Run end to end on 14 Dec 2026 against a local stand-in for the RPC server (not testnet): statuses, paging and the stored history all behaved as tested. Not yet run against testnet. |
+| `apps/web` API and payment history (`/api/till/[till]`) | 16 unit tests pass. Run end to end on 14 Dec 2026 against a local stand-in for the RPC server (not testnet): statuses, paging and the stored history all behaved as tested. Not yet run against testnet. |
 | `apps/web` pages (landing, vault dashboard, pay page with QR) | Build passes. Rendered and checked at desktop and phone widths against the same local stand-in. |
 | `apps/web` wallet actions (create vault, create invoice, pay with Freighter) | Implemented and type-checked. **Never executed**: they need a browser with Freighter, so they are untested. |
 | Postgres (Neon) payment store | Implemented. **Never executed** against a real database. Without `DATABASE_URL` the app keeps history in memory and says so on screen. |
-| Deployment | Not deployed. No live URL yet. |
+| Deployment | Live at https://obol-nine.vercel.app, built by Vercel from `main` on every push. On the first deployment (14 Dec 2026) the vault API timed out after 60 seconds, because the first sync read a week of ledgers in one request. The sync was then changed to answer from recent ledgers and backfill; that change has not been confirmed on the live site yet. No database is attached, so the live site keeps payment history in memory. |
 
 ## Testnet evidence
 
@@ -81,7 +81,7 @@ tables are created on first use.
 Tests:
 
 ```
-npm test          # 48 library tests + 12 web tests (needs no network)
+npm test          # 50 library tests + 16 web tests (needs no network)
 cargo test        # 10 contract tests (needs Rust)
 npm run typecheck
 ```
@@ -99,8 +99,10 @@ its payments from the asset's transfer events, prints a status, and exits 0
 only when the invoice is paid on time. Without an id it lists every invoice.
 `address` prints the `W...` address to pay.
 
-Event history is walked in windows of 5,000 ledgers, because public RPC
-servers refuse a single request over a long range. Those servers keep
+Event history is read in windows of 5,000 ledgers, four at a time, because
+public RPC servers refuse a single request over a long range. A window
+the server still refuses, or one holding more than a page of events, is
+split in half and read again. Those servers keep
 events for a limited time (about a week on testnet), so the command-line
 check stops finding older payments after that. The web app's database is
 what keeps them.
@@ -109,9 +111,12 @@ what keeps them.
 
 - `GET /api/till/<contract>` reads the owner and every invoice from the
   till's storage, fetches only the ledgers it has not seen yet, stores new
-  payments, and returns each invoice's status. If the network has already
-  dropped ledgers the server never read, the response says so and the
-  dashboard shows a warning.
+  payments, and returns each invoice's status. The first request for a till
+  reads only recent ledgers so it answers quickly; older history, back to
+  the edge of what the RPC server still holds, is added over the following
+  requests, and the dashboard says so while that is happening. If the
+  network has already dropped ledgers the server never read, the response
+  says so and the dashboard shows a warning.
 - The pay link carries the invoice description; the chain stores only its
   SHA-256. The pay page recomputes the hash and refuses to show text that
   does not match.

@@ -44,6 +44,11 @@ export interface TillView {
    * and now, so payments in that gap may be missing.
    */
   historyGap: boolean;
+  /**
+   * True while older history is still being loaded. Recent payments are
+   * already included; older ones appear over the next few requests.
+   */
+  backfilling: boolean;
 }
 
 export function transferView(t: Transfer): TransferView {

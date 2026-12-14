@@ -17,4 +17,5 @@ export {
   fetchTransfers,
   invoiceCountKey,
   invoiceKey,
+  type FetchTransfersOptions,
 } from "./rpc";

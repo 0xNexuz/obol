@@ -9,21 +9,28 @@ export type EntrySource = Pick<rpc.Server, "getContractData">;
 const PAGE_SIZE = 200;
 /** Ledgers asked for per request. Public RPC servers cap the work one request may do. */
 const WINDOW = 5_000;
-const MIN_WINDOW = 250;
+/** Requests in flight at once. Enough to be quick, few enough to be polite. */
+const CONCURRENCY = 4;
 /** JSON-RPC code the server returns when one request would take too long. */
 const PROCESSING_LIMIT = -32001;
 
+export interface FetchTransfersOptions {
+  /** Last ledger to read, inclusive. Defaults to the server's newest ledger. */
+  endLedger?: number;
+}
+
 /**
- * Fetches every token transfer into the till from `startLedger` up to the
- * newest ledger.
+ * Fetches every token transfer into the till in `startLedger..=endLedger`.
  *
  * The filter asks for 4-topic `transfer` events whose `to` topic is the
  * till, which is the Stellar Asset Contract format.
  *
- * History is walked in bounded ledger windows. A single open-ended request
- * over a long range is refused by public servers ("request exceeded
- * processing limit threshold"), and a short page does not mean the end of
- * history. If a window is still too much work, it is halved and retried.
+ * The range is cut into bounded ledger windows, read a few at a time. A
+ * single open-ended request over a long range is refused by public servers
+ * ("request exceeded processing limit threshold"), and a short page does not
+ * mean the end of history. A window that is still too much work, or that
+ * holds more events than one page, is split in half and read again, so no
+ * request ever depends on an open-ended cursor.
  *
  * RPC servers keep events for a limited time (about a week on public
  * testnet), so a long-running indexer must store what it has seen.
@@ -32,6 +39,7 @@ export async function fetchTransfers(
   server: EventSource,
   tillContractId: string,
   startLedger: number,
+  options: FetchTransfersOptions = {},
 ): Promise<{ transfers: Transfer[]; latestLedger: number }> {
   const filters: rpc.Api.EventFilter[] = [
     {
@@ -47,41 +55,56 @@ export async function fetchTransfers(
     },
   ];
 
-  const latestLedger = (await server.getHealth()).latestLedger;
+  const latestLedger = options.endLedger ?? (await server.getHealth()).latestLedger;
+  // Keyed by event id, so an event seen twice at a window edge counts once.
   const byEventId = new Map<string, Transfer>();
-  const keep = (events: rpc.Api.EventResponse[]) => {
-    for (const event of events) {
-      const transfer = decodeTransfer(event);
-      // Keyed by event id, so a ledger read twice at a window edge counts once.
-      if (transfer && transfer.to === tillContractId) byEventId.set(transfer.eventId, transfer);
-    }
-  };
 
-  let from = startLedger;
-  let window = WINDOW;
-  while (from <= latestLedger) {
-    const end = Math.min(from + window, latestLedger + 1);
+  /** Reads ledgers `from..end` (end exclusive), splitting when the server needs it. */
+  async function readRange(from: number, end: number): Promise<void> {
+    const span = end - from;
     let page: rpc.Api.GetEventsResponse;
     try {
       page = await server.getEvents({ filters, startLedger: from, endLedger: end, limit: PAGE_SIZE });
     } catch (error) {
-      if (!isProcessingLimit(error) || window <= MIN_WINDOW) throw error;
-      window = Math.max(MIN_WINDOW, Math.floor(window / 2));
-      continue;
+      if (!isProcessingLimit(error) || span <= 1) throw error;
+      const middle = from + Math.floor(span / 2);
+      await readRange(from, middle);
+      await readRange(middle, end);
+      return;
     }
-    keep(page.events);
-
-    // A full page may have been cut off mid-window: follow the cursor until a
-    // short page, then resume after the last ledger those pages covered.
-    let next = end;
+    if (page.events.length >= PAGE_SIZE && span > 1) {
+      // The page may have been cut off. Halves each fit a page or split again.
+      const middle = from + Math.floor(span / 2);
+      await readRange(from, middle);
+      await readRange(middle, end);
+      return;
+    }
+    let events = page.events;
+    // One ledger holding more than a page: the only case that needs a cursor.
     while (page.events.length >= PAGE_SIZE) {
       page = await server.getEvents({ filters, cursor: page.cursor, limit: PAGE_SIZE });
-      keep(page.events);
-      const last = page.events[page.events.length - 1];
-      if (last) next = Math.max(next, last.ledger + 1);
+      const sameLedger = page.events.filter((event) => event.ledger < end);
+      events = events.concat(sameLedger);
+      if (sameLedger.length < page.events.length) break;
     }
-    from = next;
+    for (const event of events) {
+      const transfer = decodeTransfer(event);
+      if (transfer && transfer.to === tillContractId) byEventId.set(transfer.eventId, transfer);
+    }
   }
+
+  const windows: [number, number][] = [];
+  for (let from = startLedger; from <= latestLedger; from += WINDOW) {
+    windows.push([from, Math.min(from + WINDOW, latestLedger + 1)]);
+  }
+  let next = 0;
+  const workers = Array.from({ length: Math.min(CONCURRENCY, windows.length) }, async () => {
+    while (next < windows.length) {
+      const [from, end] = windows[next++]!;
+      await readRange(from, end);
+    }
+  });
+  await Promise.all(workers);
 
   const transfers = [...byEventId.values()].sort(
     (a, b) => a.ledger - b.ledger || a.eventId.localeCompare(b.eventId),
