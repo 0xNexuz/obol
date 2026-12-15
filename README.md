@@ -17,7 +17,7 @@ Built for Stellar Hacks: Full Orbit.
 | `packages/core` verifier | Run against testnet on 14 Dec 2026: listed the version 2 till's invoices from chain storage, walked 120,000 ledgers of event history and returned `PAID` for invoice 1. |
 | `apps/web` API and payment history (`/api/till/[till]`) | 16 unit tests pass. Confirmed on the live site on 14 Dec 2026 against testnet: it returned invoice 1 of the vault below as `paid` with the right transaction hash, answered the first request from recent ledgers, and finished loading older history on the next request. |
 | `apps/web` pages | Build passes. Eight screens (landing, how it works, start, vault overview, new invoice, invoice detail, unmatched payments, pay page) rendered and checked at desktop and phone widths against the same local stand-in. |
-| `apps/web` wallet actions (create vault, create invoice, pay) | On 15 Dec 2026 a new vault was deployed from the app's Start page, an invoice of 100 XLM was created on it from the New invoice page, and a second account paid that invoice with the Pay button, all signed in Freighter (transactions in the second table below). The pay page switched to Paid immediately after the payment (observed by the author). The live API reports that invoice as `paid` with the right payer and transaction hash. Still untested on testnet: the app's Cancel invoice, Send refund and Withdraw buttons (the contract and its tests cover those calls, and the app's limit checks have unit tests, but no transaction has been signed with these buttons yet), and paying with other wallets. |
+| `apps/web` wallet actions (create vault, create invoice, pay) | On 15 Dec 2026 a new vault was deployed from the app's Start page, an invoice of 100 XLM was created on it from the New invoice page, and a second account paid that invoice with the Pay button, all signed in Freighter (transactions in the second table below). The pay page switched to Paid immediately after the payment (observed by the author). The live API reports that invoice as `paid` with the right payer and transaction hash. Later the same day the owner account used the invoice page's Send refund button (100 XLM back to the payer) and Cancel invoice button, both signed in Freighter (transactions in the second table below); the live API then reported invoice 1 as voided and fully refunded. Still untested on testnet: the app's Withdraw button (the contract and its tests cover that call, and the app's limit checks have unit tests), and paying with other wallets. |
 | Postgres (Neon) payment store | Attached to the live site and confirmed on 14 Dec 2026: the API reports `storage: database`, and history loaded by one request was still there on the next. Not yet observed across the network's one-week event window, which is the case it exists for. |
 | Deployment | Live at https://obol-nine.vercel.app, built by Vercel from `main` on every push. The first deployment's vault API timed out after 60 seconds because the first sync read a week of ledgers in one request; the sync now answers from recent ledgers and backfills, and that is confirmed working on the live site. |
 
@@ -49,6 +49,8 @@ Second vault, made on 15 Dec 2026 (same contract code, new vault owned by a diff
 | Vault deployed | [`5ac3026a…f799`](https://stellar.expert/explorer/testnet/tx/5ac3026af9157d9c2475350c147ef72f5b39f03fd324202e3d392baedc5df799) |
 | Invoice 1 created (100 XLM) | [`027c0643…3127`](https://stellar.expert/explorer/testnet/tx/027c0643f747a635ba7e2e5d178689d3b48755e6836df25dc5d6ddc9cab33127) |
 | Invoice 1 paid at its W address | [`8c897ce1…20db`](https://stellar.expert/explorer/testnet/tx/8c897ce1a880323ada63017ec94913c30febea32f0728cacc3104bd484e720db) |
+| Invoice 1 refunded in full to the payer (100 XLM, `refund`) | [`a078c43f…ac12`](https://stellar.expert/explorer/testnet/tx/a078c43f0e4a2fab335888254d3576efb77e263194cd812e9774f0415d1aac12) |
+| Invoice 1 cancelled (`void_invoice`) | [`e49e6f9d…ecf1`](https://stellar.expert/explorer/testnet/tx/e49e6f9d9c591c7abc024c0dbcad2b64f14c0f51f90af9312858d59d896eecf1) |
 
 Invoice 1 was paid in ledger 6260679 by `GAGPPSKP6I37K4V6QISLC2PBGAAQDXOA6W6TE5BRDXTFPCY5GBKO2SU7`,
 a different account from the owner, to
@@ -57,7 +59,7 @@ Horizon shows a native-asset transfer of 100 XLM to the till with
 `destination_muxed_id` 1 and no memo. The vault's `C...` address can be derived
 from the deploy transaction's deployer and salt, and it matches the till above.
 Check it yourself: `https://obol-nine.vercel.app/api/till/CAVX447AG2B4PHHMQ7LJXZM2UDY42FCHJF7UOLRW3FQ6ETH2WYIPFBR7`
-returns invoice 1 as `paid`.
+returned invoice 1 as `paid` after the payment, and as `voided` with `refunded` equal to the full amount after the refund and cancel. Horizon shows the refund as a transfer of 100 XLM from the till to the payer account.
 
 Earlier contract (version 1, ids chosen by the caller; superseded): till
 `CCK6VIRC7X65SWKEMH3KWLAX6IB7XWD2DP3SOA4M42OKPXWFEM3KXO6G`, invoice 1 paid in
