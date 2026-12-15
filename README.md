@@ -15,7 +15,7 @@ Built for Stellar Hacks: Full Orbit.
 | `contracts/till` vault + invoice registry | Version 2 (invoice numbers assigned on-chain) is deployed on testnet. 10 unit tests pass locally. |
 | `packages/core` W-address helpers, event decoder, reconciler, chain readers | 50 unit tests pass locally. |
 | `packages/core` verifier | Run against testnet on 14 Dec 2026: listed the version 2 till's invoices from chain storage, walked 120,000 ledgers of event history and returned `PAID` for invoice 1. |
-| `apps/web` API and payment history (`/api/till/[till]`) | 16 unit tests pass. Confirmed on the live site on 14 Dec 2026 against testnet: it returned invoice 1 of the vault below as `paid` with the right transaction hash, answered the first request from recent ledgers, and finished loading older history on the next request. |
+| `apps/web` API and payment history (`/api/till/[till]`) | 34 unit tests pass (including the Postgres store against a stand-in for the database driver, not a real database). Answers are reused for 3 seconds per vault. Confirmed on the live site on 14 Dec 2026 against testnet: it returned invoice 1 of the vault below as `paid` with the right transaction hash, answered the first request from recent ledgers, and finished loading older history on the next request. |
 | `apps/web` pages | Build passes. Eight screens (landing, how it works, start, vault overview, new invoice, invoice detail, unmatched payments, pay page) rendered and checked at desktop and phone widths against the same local stand-in. |
 | `apps/web` wallet actions (create vault, create invoice, pay) | On 15 Dec 2026 a new vault was deployed from the app's Start page, an invoice of 100 XLM was created on it from the New invoice page, and a second account paid that invoice with the Pay button, all signed in Freighter (transactions in the second table below). The pay page switched to Paid immediately after the payment (observed by the author). The live API reports that invoice as `paid` with the right payer and transaction hash. Later the same day the owner account used the invoice page's Send refund button (100 XLM back to the payer) and Cancel invoice button, both signed in Freighter (transactions in the second table below); the live API then reported invoice 1 as voided and fully refunded. Still untested on testnet: the app's Withdraw button (the contract and its tests cover that call, and the app's limit checks have unit tests), and paying with other wallets. |
 | Postgres (Neon) payment store | Attached to the live site and confirmed on 14 Dec 2026: the API reports `storage: database`, and history loaded by one request was still there on the next. Not yet observed across the network's one-week event window, which is the case it exists for. |
@@ -102,7 +102,7 @@ tables are created on first use.
 Tests:
 
 ```
-npm test          # 50 library tests + 16 web tests (needs no network)
+npm test          # 50 library tests + 34 web tests (needs no network)
 cargo test        # 10 contract tests (needs Rust)
 npm run typecheck
 ```

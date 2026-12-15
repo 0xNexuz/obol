@@ -11,6 +11,7 @@ import {
   xdr,
 } from "@stellar/stellar-sdk";
 import { invoiceAddress } from "@obol/core";
+import { assertAccepted } from "./sendStatus";
 import { NETWORK_NAME, NETWORK_PASSPHRASE, TILL_WASM_HASH, rpcServer } from "../config";
 
 /** Everything here runs in the browser and signs with the visitor's own wallet. */
@@ -81,7 +82,7 @@ async function submit(source: string, operation: xdr.Operation): Promise<Submitt
   const sent = await server.sendTransaction(
     TransactionBuilder.fromXDR(signed.signedTxXdr, NETWORK_PASSPHRASE),
   );
-  if (sent.status === "ERROR") throw new Error("The network rejected the transaction.");
+  assertAccepted(sent.status);
 
   const final = await server.pollTransaction(sent.hash, { attempts: 40 });
   if (final.status !== rpc.Api.GetTransactionStatus.SUCCESS) {
