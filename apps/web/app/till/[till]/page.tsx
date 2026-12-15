@@ -3,6 +3,7 @@ import Link from "next/link";
 import { use, useEffect, useState } from "react";
 import { EmptyArt } from "@/components/art";
 import { CopyButton, StatusBadge, formatDate, shorten } from "@/components/bits";
+import { VaultFundsPanel } from "@/components/owner";
 import { StorageNote, VaultTop, splitMoney } from "@/components/vault";
 import { restoreWallet } from "@/lib/client/chain";
 import { rememberedDetails } from "@/lib/client/local";
@@ -54,6 +55,8 @@ export default function VaultPage({ params }: { params: Promise<{ till: string }
               <b>{data.unmatched.length}</b><span className="go">Unmatched payments</span>
             </Link>
           </section>
+
+          <VaultFundsPanel till={till} owner={data.owner} />
 
           {data.invoices.length === 0 ? (
             <div className="card card-flat empty stack">

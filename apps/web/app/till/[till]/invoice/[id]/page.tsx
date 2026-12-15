@@ -5,6 +5,7 @@ import { Suspense, use, useEffect, useState } from "react";
 import { invoiceAddress } from "@obol/core";
 import { Signal } from "@/components/art";
 import { CopyButton, Notice, StatusBadge, formatDate, shorten } from "@/components/bits";
+import { InvoiceOwnerPanel } from "@/components/owner";
 import { VaultTop, money, payPath, splitMoney } from "@/components/vault";
 import { rememberedDetails } from "@/lib/client/local";
 import { useTill } from "@/lib/client/useTill";
@@ -100,6 +101,10 @@ function Invoice({ till, id }: { till: string; id: string }) {
               </Notice>
             ))}
           </section>
+
+          {state.data && (
+            <InvoiceOwnerPanel till={till} owner={state.data.owner} invoice={invoice} onChanged={state.refresh} />
+          )}
 
           <dl className="facts">
             <dt>Due by</dt><dd>{formatDate(invoice.expiresAt)}</dd>

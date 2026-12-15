@@ -56,7 +56,31 @@ function Pay({ till, id }: { till: string; id: string }) {
   if (loading && !data) {
     return <div className="pay"><Notice tone="info">Reading the invoice from the chain. This can take up to a minute the first time.</Notice></div>;
   }
-  if (error && !data) return <div className="pay"><Notice tone="error">{error}</Notice></div>;
+  if (error && !data) {
+    // The server could not read the chain, but the address only depends on the link, so the payer can still pay.
+    return (
+      <div className="pay">
+        <p className="eyebrow">Invoice {id}</p>
+        <Notice tone="warn">
+          {error} The amount and status could not be loaded, so check the amount on your invoice before sending.
+        </Notice>
+        <div className="card stack">
+          <p>Send the invoice amount to this address. No memo is needed.</p>
+          {qr && (
+            <div className="qr">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={qr} alt={`QR code for the payment address ${address}`} width={240} height={240} />
+            </div>
+          )}
+          <div className="address-box stack">
+            <span className="mono">{address}</span>
+            <div><CopyButton value={address} label="Copy address" /></div>
+          </div>
+          <div><button className="button button-quiet" onClick={refresh}>Try loading the invoice again</button></div>
+        </div>
+      </div>
+    );
+  }
   if (!invoice) {
     return <div className="pay"><Notice tone="error">This vault has no invoice number {id}.</Notice></div>;
   }

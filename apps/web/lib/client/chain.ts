@@ -153,6 +153,73 @@ export async function payInvoice(args: {
   return { hash };
 }
 
+/** Cancels an invoice. Owner only. Money already received stays in the vault. */
+export async function voidInvoice(args: { owner: string; till: string; id: bigint }): Promise<{ hash: string }> {
+  const { hash } = await submit(
+    args.owner,
+    new Contract(args.till).call("void_invoice", nativeToScVal(args.id, { type: "u64" })),
+  );
+  return { hash };
+}
+
+/** Sends part of an invoice's money back to `to` and records it on the invoice. Owner only. */
+export async function refundInvoice(args: {
+  owner: string;
+  till: string;
+  id: bigint;
+  to: string;
+  amount: bigint;
+}): Promise<{ hash: string }> {
+  const { hash } = await submit(
+    args.owner,
+    new Contract(args.till).call(
+      "refund",
+      nativeToScVal(args.id, { type: "u64" }),
+      new Address(args.to).toScVal(),
+      nativeToScVal(args.amount, { type: "i128" }),
+    ),
+  );
+  return { hash };
+}
+
+/** Moves money out of the vault to `to`. Owner only. */
+export async function withdrawFunds(args: {
+  owner: string;
+  till: string;
+  asset: string;
+  to: string;
+  amount: bigint;
+}): Promise<{ hash: string }> {
+  const { hash } = await submit(
+    args.owner,
+    new Contract(args.till).call(
+      "withdraw",
+      new Address(args.asset).toScVal(),
+      new Address(args.to).toScVal(),
+      nativeToScVal(args.amount, { type: "i128" }),
+    ),
+  );
+  return { hash };
+}
+
+/**
+ * The vault's balance of one asset, read by simulating the asset contract's
+ * `balance` call. Nothing is signed or sent. `source` is any existing account.
+ */
+export async function readVaultBalance(till: string, asset: string, source: string): Promise<bigint> {
+  const server = rpcServer();
+  const account = await server.getAccount(source);
+  const tx = new TransactionBuilder(account, { fee: BASE_FEE, networkPassphrase: NETWORK_PASSPHRASE })
+    .addOperation(new Contract(asset).call("balance", new Address(till).toScVal()))
+    .setTimeout(30)
+    .build();
+  const simulated = await server.simulateTransaction(tx);
+  if (rpc.Api.isSimulationError(simulated)) throw new Error("Could not read the vault balance.");
+  const value: unknown = simulated.result ? scValToNative(simulated.result.retval) : undefined;
+  if (typeof value !== "bigint") throw new Error("Could not read the vault balance.");
+  return value;
+}
+
 /** Turns anything thrown by the wallet, SDK or RPC into a sentence. */
 export function explain(error: unknown): string {
   if (error instanceof Error) return error.message;
