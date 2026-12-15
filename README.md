@@ -8,7 +8,7 @@ and none can be forgotten.
 
 Built for Stellar Hacks: Full Orbit.
 
-## Status (14 Dec 2026)
+## Status (15 Dec 2026)
 
 | Part | Status |
 |---|---|
@@ -17,7 +17,7 @@ Built for Stellar Hacks: Full Orbit.
 | `packages/core` verifier | Run against testnet on 14 Dec 2026: listed the version 2 till's invoices from chain storage, walked 120,000 ledgers of event history and returned `PAID` for invoice 1. |
 | `apps/web` API and payment history (`/api/till/[till]`) | 16 unit tests pass. Confirmed on the live site on 14 Dec 2026 against testnet: it returned invoice 1 of the vault below as `paid` with the right transaction hash, answered the first request from recent ledgers, and finished loading older history on the next request. |
 | `apps/web` pages | Build passes. Eight screens (landing, how it works, start, vault overview, new invoice, invoice detail, unmatched payments, pay page) rendered and checked at desktop and phone widths against the same local stand-in. |
-| `apps/web` wallet actions (create vault, create invoice, pay with Freighter) | Implemented and type-checked. **Never executed**: they need a browser with Freighter, so they are untested. |
+| `apps/web` wallet actions (create vault, create invoice, pay) | On 15 Dec 2026 a new vault was deployed, an invoice of 100 XLM was created on it, and a second account paid that invoice's W address (transactions in the second table below). The live API reports that invoice as `paid` with the right payer and transaction hash. Still untested: refund, void and withdraw (the contract and its tests cover them; the app has no buttons for them yet), and paying with other wallets. |
 | Postgres (Neon) payment store | Attached to the live site and confirmed on 14 Dec 2026: the API reports `storage: database`, and history loaded by one request was still there on the next. Not yet observed across the network's one-week event window, which is the case it exists for. |
 | Deployment | Live at https://obol-nine.vercel.app, built by Vercel from `main` on every push. The first deployment's vault API timed out after 60 seconds because the first sync read a week of ledgers in one request; the sync now answers from recent ledgers and backfills, and that is confirmed working on the live site. |
 
@@ -39,6 +39,25 @@ The native asset contract's `transfer` event for that transaction shows
 `to` = the till's `C...` address, `amount` = 100000000 and `to_muxed_id` = 1.
 `npm run verify -- CC3OIBTDIQRCS5EJHXVR2ALHGKWZ4EETB3YY3LHECROCL3T65RCYYBHZ`
 then reported invoice 1 as `PAID`.
+
+Second vault, made on 15 Dec 2026 (same contract code, new vault owned by a different account):
+
+| What | Value |
+|---|---|
+| Till contract | `CAVX447AG2B4PHHMQ7LJXZM2UDY42FCHJF7UOLRW3FQ6ETH2WYIPFBR7` |
+| Owner | `GDUB4MQDBHX5ZD32BHY6CGEOZJ26DRBJKDD7MCOCMJ27LMFINMTW4CYR` |
+| Vault deployed | [`5ac3026a…f799`](https://stellar.expert/explorer/testnet/tx/5ac3026af9157d9c2475350c147ef72f5b39f03fd324202e3d392baedc5df799) |
+| Invoice 1 created (100 XLM) | [`027c0643…3127`](https://stellar.expert/explorer/testnet/tx/027c0643f747a635ba7e2e5d178689d3b48755e6836df25dc5d6ddc9cab33127) |
+| Invoice 1 paid at its W address | [`8c897ce1…20db`](https://stellar.expert/explorer/testnet/tx/8c897ce1a880323ada63017ec94913c30febea32f0728cacc3104bd484e720db) |
+
+Invoice 1 was paid in ledger 6260679 by `GAGPPSKP6I37K4V6QISLC2PBGAAQDXOA6W6TE5BRDXTFPCY5GBKO2SU7`,
+a different account from the owner, to
+`WAVX447AG2B4PHHMQ7LJXZM2UDY42FCHJF7UOLRW3FQ6ETH2WYIPEAAAAAAAAAAAAFGBA`.
+Horizon shows a native-asset transfer of 100 XLM to the till with
+`destination_muxed_id` 1 and no memo. The vault's `C...` address can be derived
+from the deploy transaction's deployer and salt, and it matches the till above.
+Check it yourself: `https://obol-nine.vercel.app/api/till/CAVX447AG2B4PHHMQ7LJXZM2UDY42FCHJF7UOLRW3FQ6ETH2WYIPFBR7`
+returns invoice 1 as `paid`.
 
 Earlier contract (version 1, ids chosen by the caller; superseded): till
 `CCK6VIRC7X65SWKEMH3KWLAX6IB7XWD2DP3SOA4M42OKPXWFEM3KXO6G`, invoice 1 paid in
